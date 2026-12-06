@@ -23,6 +23,7 @@ demo/
 *.engine
 best.pt
 model/
+!weights/best1.pt
 
 # Local references & scratch notes
 references/

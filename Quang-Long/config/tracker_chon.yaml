@@ -1,0 +1,33 @@
+# tracker chọn ở notebook 04 (2026-11-30): botsort_khong_gmc_buf60_loc_ghep, detector yolo26s_1280.pt @1280
+tracker_type: botsort
+track_high_thresh: 0.25
+track_low_thresh: 0.1
+new_track_thresh: 0.45   # GĐ 5 (2026-12-02): 0.25 -> 0.45, box ma tạo track ít hơn ~60%, xe chạy được đo chỉ mất <= 0.4%
+track_buffer: 60
+match_thresh: 0.8
+fuse_score: True
+gmc_method: none
+proximity_thresh: 0.5
+appearance_thresh: 0.8
+with_reid: False
+model: auto
+# --- xử lý thêm ngoài ultralytics (notebook 04: locBoxLongNhau, ghepTrack) ---
+loc_box_long_nhau: True
+nguong_chua: 0.85
+tl_lech_day: 0.25
+nguong_iou_trung: 0.7
+ghep_track: True
+khoang_ghep_toi_da: 60
+sai_ghep_toi_da: 0.6
+nhom_lop: {0: 2, 2: 2, 1: 4, 3: 4, 4: 4}
+khe_khac_nhom_toi_da: 3
+# --- GĐ 5 (2026-12-02, src/thu_tracker.py + evaluate.py trên IMG_9470 / IMG_0170): chỉ app / src/tracking_xe.py dùng ---
+box_detect_that: True      # hiện box detect của frame thay box Kalman
+so_lan_xac_nhan: 3         # track khớp >= 3 frame mới hiện
+conf_tb_hien: 0.35         # và conf trung bình >= 0.35
+nong_vung_duong: 0.03      # vùng mặt đường (data/toc_do/he_so/<video>.json) nới 3% chiều rộng ảnh
+# --- 2026-12-02 (sau): đỡ việc cho thuật toán tốc độ, đo bằng thu_tracker.py + evaluate.py ---
+lop_on_dinh: True          # trả lớp nhiều nhất của ID: ID đổi lớp 5.9% -> 0.9%, không đổi kết quả đo tốc độ
+noi_track: True            # ID mới vừa xác nhận khớp xe mất dấu <= 2 s -> trả ID cũ (nối online, không trễ)
+noi_khe_toi_da: 60
+noi_sai_toi_da: 0.5        # 0.5: xem 24 cặp gần như đúng hết; 1.0 nối nhầm xe bên cạnh, mất 8 xe chạy trên IMG_9470

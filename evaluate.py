@@ -11,17 +11,18 @@ Ví dụ:
 import argparse
 import statistics
 import sys
+from pathlib import Path
 
 import cv2
 
-from speed_monitor import config
+from speed_monitor import config, video_source
 from speed_monitor.camera_model import CalibParams
 from speed_monitor.pipeline import SpeedPipeline
 from speed_monitor.presets import PresetStore, same_video_warning, source_key
 from speed_monitor.recorder import Recorder
 from speed_monitor.session_log import SessionLog, build_summary
 from speed_monitor.speed_estimator import error_stats
-from speed_monitor.video_source import VideoStream, resize_to_width, resolve_source
+from speed_monitor.video_source import resize_to_width, resolve_source
 
 
 def parse_args(argv=None):
@@ -40,6 +41,12 @@ def parse_args(argv=None):
     p.add_argument("--k", type=float, default=None, help="Hệ số hiệu chỉnh chung")
     p.add_argument("--zone-top", type=float, default=None, help="Cạnh trên vùng đo (%% từ mép dưới)")
     p.add_argument("--zone-bottom", type=float, default=None, help="Cạnh dưới vùng đo (%% từ mép dưới)")
+    p.add_argument("--detector", choices=("default", "yolo26"), default="default",
+                   help="Bộ nhận diện + bám vết: default (YOLOv8+ByteTrack) hoặc yolo26 (YOLO26s+BoT-SORT)")
+    p.add_argument("--model", default=None, help="File model .pt / .engine (dùng với --detector yolo26)")
+    p.add_argument("--tracker", default=None, help="File cấu hình tracker YAML (dùng với --detector yolo26)")
+    p.add_argument("--vung-duong", default=None, help="File JSON vùng mặt đường (dùng với --detector yolo26)")
+    p.add_argument("--tracks-csv", default=None, help="File tracks.csv chạy sẵn (dùng với --detector yolo26)")
     return p.parse_args(argv)
 
 
@@ -73,6 +80,15 @@ def main(argv=None):
         return
     if not args.source:
         raise SystemExit("Thiếu --source (hoặc dùng --list-presets)")
+    if args.detector == "yolo26":
+        ql_src = str(Path(__file__).resolve().parent / "Quang-Long" / "src")
+        if ql_src not in sys.path:
+            sys.path.insert(0, ql_src)
+        import chay_speed_monitor
+        chay_speed_monitor.caiDatDetector(
+            model=args.model, tracker=args.tracker,
+            vung_duong=args.vung_duong, tracks_csv=args.tracks_csv,
+        )
     params, preset_name, preset_meta = build_params(args)
     warning = same_video_warning(preset_meta, args.source)
     if warning:
@@ -84,7 +100,7 @@ def main(argv=None):
                          csv_name=recorder.path.name, preset_name=preset_name, params=params,
                          extra={"lenh": [] if argv is not None else sys.argv[1:]})
     status = "het_video"
-    stream = VideoStream(resolve_source(args.source))
+    stream = video_source.VideoStream(resolve_source(args.source))
     writer, video_path, frames = None, recorder.path.with_suffix(".mp4"), 0
     try:
         while args.max_frames is None or frames < args.max_frames:

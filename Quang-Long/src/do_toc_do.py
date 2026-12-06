@@ -42,8 +42,12 @@ args = thamSo.parse_args()
 
 thuMucDuAn = Path(args.du_an)
 kichThuocTrain = 1280                                   # imgsz lúc train, nằm trong tên .pt (yolo26s_1280...)
-fileTrackerChon = thuMucDuAn / "data" / "tracking" / "tracker_chon.yaml"
-fileVideo = thuMucDuAn / "data" / "test" / "videos" / args.video
+fileTrackerLocal = thuMucSrc.parent / "config" / "tracker_chon.yaml"
+fileTrackerChon = fileTrackerLocal if fileTrackerLocal.exists() else thuMucDuAn / "data" / "tracking" / "tracker_chon.yaml"
+fileVideo = next(
+    (p for p in (Path(args.video), thuMucGoc / "video" / args.video, thuMucDuAn / "data" / "test" / "videos" / args.video) if p.exists()),
+    thuMucDuAn / "data" / "test" / "videos" / args.video,
+)
 
 
 def docFrame(soFrame):
@@ -65,7 +69,11 @@ def docFrame(soFrame):
 
 def xuatEngine():
     from ultralytics import YOLO
-    filePt = thuMucDuAn / "model" / args.xuat_engine
+    filePt = next(
+        (p for p in (Path(args.xuat_engine), thuMucGoc / "model" / args.xuat_engine,
+                     thuMucGoc / "weights" / args.xuat_engine, thuMucDuAn / "model" / args.xuat_engine) if p.exists()),
+        thuMucDuAn / "model" / args.xuat_engine,
+    )
     # yolo26s_1280.pt -> yolo26s_736x1280_fp16.engine ; yolo26s_1280_nguoi_di_bo.pt -> yolo26s_nguoi_di_bo_736x1280_fp16.engine
     # Lưu ý: không cắt chỉ lấy "yolo26s" -> model train lại sẽ ghi đè engine của model cũ
     tenEngine = filePt.stem.replace("_" + str(kichThuocTrain), "") + "_" + str(args.kich_thuoc_anh) + "_fp16.engine"

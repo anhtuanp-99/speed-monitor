@@ -74,10 +74,11 @@ def chonModel(thuMucDuAn, tenModel=None, thuMucEngine=None):
 
 
 def chonTracker(thuMucDuAn):
-    # tracker_chon.yaml (notebook 04 + GĐ 5) ; chưa có thì BoT-SORT mặc định của ultralytics
-    fileYaml = Path(thuMucDuAn) / "data" / "tracking" / "tracker_chon.yaml"
-    if fileYaml.exists():
-        return fileYaml, "tracker_chon.yaml"
+    # tracker_chon.yaml (repo hoặc Drive) ; chưa có thì BoT-SORT mặc định của ultralytics
+    for fileYaml in (Path(__file__).resolve().parent.parent / "config" / "tracker_chon.yaml",
+                     Path(thuMucDuAn) / "data" / "tracking" / "tracker_chon.yaml"):
+        if fileYaml.exists():
+            return fileYaml, "tracker_chon.yaml"
     import ultralytics
     return Path(ultralytics.__file__).parent / "cfg" / "trackers" / "botsort.yaml", "botsort.yaml mặc định (chưa có tracker_chon.yaml)"
 

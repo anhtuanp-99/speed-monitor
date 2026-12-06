@@ -21,7 +21,7 @@ import numpy as np
 thamSo = argparse.ArgumentParser()
 thamSo.add_argument("video")
 thamSo.add_argument("--giay", type=float, default=2.0, help="lấy frame ở giây thứ mấy để vẽ")
-thamSo.add_argument("--du-an", default="G:/My Drive/Object-Detection-Vehicle-Trajectory")
+thamSo.add_argument("--du-an", default=None, help="thư mục Drive nếu muốn lưu vào data/toc_do/vung_duong/")
 args = thamSo.parse_args()
 
 video = cv2.VideoCapture(args.video)
@@ -68,7 +68,11 @@ while True:
         print("Thoát, không lưu")
         break
     if phim == 13 and len(dsDiem) >= 3:
-        fileLuu = Path(args.du_an) / "data" / "toc_do" / "vung_duong" / (Path(args.video).stem + ".json")
+        if args.du_an:
+            thuMucLuu = Path(args.du_an) / "data" / "toc_do" / "vung_duong"
+        else:
+            thuMucLuu = Path(__file__).resolve().parent.parent / "config" / "vung_duong"
+        fileLuu = thuMucLuu / (Path(args.video).stem + ".json")
         fileLuu.parent.mkdir(parents=True, exist_ok=True)
         phanTram = [[round(100 * x / rong, 1), round(100 * y / cao, 1)] for x, y in dsDiem]
         fileLuu.write_text(json.dumps({"vung_duong_pct": phanTram, "anh": [rong, cao]}, indent=1), encoding="utf-8")
