@@ -1,200 +1,322 @@
-# Hướng dẫn hệ số và cách quay video
+# Hướng dẫn hệ số: hiểu từ chỗ "nếu thiếu nó thì sao"
 
-File này giải thích **từng hệ số là gì, để làm gì, tính thế nào**, rồi hướng dẫn xử lý từng tình huống khi quay video giao thông
-bằng điện thoại. Đọc mục 0 và 1 trước; các mục sau tra khi cần.
+Tài liệu này giải thích các hệ số và thành phần cốt lõi trong hệ thống ước lượng vận tốc xe từ camera đơn (nhận diện xe + bám vết ByteTrack + mô hình mặt đường + ước lượng quỹ đạo Theil-Sen). Thay vì bắt đầu bằng công thức khô khan, mỗi mục đều đi theo trình tự:
 
-## 0. Tóm tắt
+1. **Thành phần đó là gì / nhìn thấy ra sao trên giao diện**
+2. **Vướng mắc nếu không có (hoặc bỏ qua) nó**
+3. **Các kịch bản gây sai lệch và mức độ lệch**
+4. **Cách đặt, kiểm tra chéo và nguyên tắc sử dụng**
 
-- Hệ thống đổi vị trí xe trong ảnh (pixel) thành vị trí trên mặt đường (mét), rồi tốc độ = quãng đường / thời gian.
-- Giao diện chỉ có **3 hệ số cần chỉnh**: **HFOV** (góc nhìn), **góc cúi** (căn đường chân trời), **k** (hệ số bù cuối cùng).
-  Các hệ số còn lại đã cố định, nằm trong "Hiện hệ số nâng cao".
-- Video tải từ YouTube **không có tốc độ thật**, nên chỉ để demo; muốn đo sai số thì phải tự quay video xe chạy với tốc độ biết trước.
+> **Lưu ý về số liệu:** Các số liệu độ nhạy trong tài liệu này lấy từ bộ mô phỏng camera (`camera cao 7 m, cúi 10°, HFOV 65°, ảnh xử lý rộng 960 px, 30 FPS, 20 xe có nhiễu`), chỉ mang ý nghĩa cho biết **bậc độ lớn** và chiều hướng sai lệch. Khi chạy thực tế, sai số phụ thuộc thêm vào chất lượng nhận diện/bám vết, địa hình đường và độ chính xác của tốc độ chuẩn.
 
-## 1. Ý tưởng chung: từ pixel ra mét
+---
 
-Ảnh chỉ cho biết xe nằm ở đâu trên khung hình và rộng bao nhiêu pixel. Để ra tốc độ ta cần biết xe **cách camera bao xa**,
-mà ảnh 2D không cho biết điều đó. Hệ thống dùng một mẹo: **xe thật có kích thước gần như biết trước** (ô tô rộng khoảng 1,74 m).
+## 0. Bản đồ nhanh các hệ số và thành phần
 
-Ví dụ (ảnh rộng 960 px, HFOV 65°): một ô tô cách camera 20 m chiếm khoảng **65 px**. Ngược lại, nếu thấy một ô tô rộng 65 px
-thì suy ra nó cách khoảng 20 m. Biết khoảng cách ở nhiều thời điểm liên tiếp thì biết xe đi được bao nhiêu mét trong bao lâu.
+| Thành phần / Hệ số | Trả lời câu hỏi / Làm nhiệm vụ gì | Nếu thiếu hoặc đặt sai | Mức ảnh hưởng (mô phỏng) |
+|---|---|---|---|
+| **HFOV** (góc nhìn ngang) | Camera "mở góc rộng hay zoom hẹp"? 1 pixel ngang ứng với bao nhiêu độ / mét? | Khoảng cách và vận tốc lệch gần theo tỉ lệ tiêu cự | Sai 10% → lệch khoảng **−11% đến +13%** |
+| **Góc cúi** (`pitch`) | Camera chúi xuống bao nhiêu độ? Hàng ảnh nào ứng với khoảng cách nào? | Cùng một vị trí trên ảnh bị hiểu thành khoảng cách khác hẳn | Lệch **1°** → vận tốc lệch khoảng **5 – 6%** |
+| **2 vạch vàng (Vùng đo)** | Chỉ đo xe trong khoảng đường nào cho đáng tin? | Đo xe quá xa gây nhiễu lớn; vùng quá ngắn thì không đủ mẫu chốt | Đổi vị trí ít đổi trung bình, đổi mạnh **độ nhiễu / mất mẫu** |
+| **Bề rộng xe ("cây thước")** | Làm sao suy ra tỉ lệ mét/pixel mà không cần đo ngoài đường? | Mất "thước đo" đối chiếu kích thước thật của xe | Sai 10% → lệch khoảng **10%** (khung rộng hơn 8% → lệch ≈ **−7%**) |
+| **Độ cao camera H** | Cả cảnh quy đổi ra bao nhiêu mét? | Mọi khoảng cách và vận tốc co giãn theo H | Sai 10% → lệch khoảng **+11%**; tự tính H bắt lỗi góc cúi & kích thước xe |
+| **Hệ số bù k** | Phần sai lệch hệ thống còn lại sau khi chỉnh hình học là bao nhiêu? | Không có chỗ bù phần dư có hệ thống (như khung xe rộng hơn thân xe) | Đổi 10% → vận tốc đổi đúng **10%** (dễ bị lạm dụng để che lỗi) |
+| **Điểm bám & bám vết** | Xe chạm mặt đường ở đâu và giữ cùng 1 ID xuyên suốt không? | Chạm sai điểm → sai vị trí đường; mất/đổi ID → mất mẫu hoặc không đo được | Gây thiếu mẫu (`_lost.csv`) hoặc lệch quỹ đạo |
+| **Mốc thời gian & "Chạy mượt"** | Khoảng thời gian giữa hai frame tính thế nào khi máy xử lý chậm? | Lẫn lộn thời gian hoặc bỏ frame quá nhiều khiến xe nhanh thiếu mẫu | Không làm sai công thức tốc độ, nhưng ảnh hưởng số mẫu & độ trễ mạng |
 
-Nhưng "65 px ứng với 20 m" **còn phụ thuộc vào camera**: cùng cảnh đó, camera zoom (HFOV 40°) sẽ thấy ô tô rộng khoảng 115 px.
-Vì vậy hệ thống cần biết thêm hai thông số của camera: **HFOV** và **góc cúi**.
+---
 
-## 2. Ba hệ số cần chỉnh
+## 1. Bài toán gốc: từ pixel ra mét
 
-### 2.1 HFOV (góc nhìn ngang)
+Camera chỉ cung cấp cho hệ thống dữ liệu trên mặt phẳng ảnh 2D:
+- Xe nằm ở vị trí nào trên ảnh (tọa độ pixel `u, v`),
+- Khung xe rộng bao nhiêu pixel (`w`),
+- Xe xuất hiện ở thời điểm nào (`t`).
 
-- **Là gì:** góc mà camera nhìn được theo chiều ngang. Góc rộng (ví dụ 105°) thấy nhiều, mọi vật trông nhỏ; góc hẹp (ví dụ 25°)
-  như ống nhòm, thấy ít, vật trông to.
-- **Để làm gì:** cho biết một pixel ứng với bao nhiêu độ, từ đó đổi chiều rộng xe (pixel) sang khoảng cách (mét). Công thức:
-  tiêu cự tính bằng pixel f = (chiều rộng ảnh / 2) / tan(HFOV / 2); khoảng cách = f × bề rộng thật / bề rộng pixel.
-- **Điện thoại thường là bao nhiêu** (xấp xỉ, mỗi hãng một chút): 0,5x ≈ 105°, **1x ≈ 67°**, 2x ≈ 37°, 3x ≈ 25°. Có thể tính:
-  HFOV ≈ 2·arctan(17,3 / tiêu cự tương đương 35 mm) (xem tiêu cự này trong thông tin ảnh). Video đã bật chống rung thường bị
-  cắt nên hẹp hơn một chút; zoom số làm hẹp thêm.
-- **Chỉnh thế nào:** nhập đúng nếu biết. HFOV ảnh hưởng tốc độ gần như 1:1 (tăng HFOV 10% thì tốc độ giảm khoảng 11%).
-  Sau mỗi lần đổi HFOV, **phải căn lại góc cúi** (mục 2.2).
+Muốn tính vận tốc (`km/h`), hệ thống phải quy đổi chuyển động trên ảnh thành quãng đường trên mặt đường (`X, Z` tính bằng mét). Khó khăn lớn nhất là **phép quy đổi này không tuyến tính đều khắp khung hình**: cùng một độ dời vài pixel ở gần camera có thể chỉ là vài centimet, nhưng ở xa camera có thể là hàng chục centimet.
 
-### 2.2 Góc cúi (căn đường chân trời)
+Để giải bài toán này mà không cần ra đường căng dây đo khoảng cách từng đoạn, hệ thống cần giải quyết đồng thời:
+1. **Độ mở góc nhìn của camera (`HFOV`)** để biết tiêu cự pixel (`f`).
+2. **Độ chúi của camera (`Góc cúi`)** để biết mặt đường nằm ở đâu so với đường chân trời trên ảnh.
+3. **Thước đo kích thước (`Bề rộng xe` → `Độ cao H`)** để biết quy mô mét của mặt đường.
+4. **Phạm vi đo đáng tin (`2 vạch vàng – Vùng đo`)** để loại bỏ vùng quá xa dễ nhiễu hoặc quá ngắn thiếu dữ liệu.
+5. **Hệ số bù cuối cùng (`k`)** cho phần lệch hệ thống còn lại.
 
-- **Là gì:** camera chúi xuống bao nhiêu độ so với phương ngang. 0° là nhìn thẳng ngang; cúi càng nhiều thì thấy mặt đường
-  càng gần và đường chân trời càng bị đẩy lên cao (ra khỏi khung hình).
-- **Để làm gì:** hai đường song song ngoài đời (hai mép đường, vạch kẻ làn) trên ảnh sẽ **hội tụ về một điểm nằm trên đường
-  chân trời**. Biết đường chân trời ở đâu thì biết camera cúi bao nhiêu độ.
-- **Chỉnh thế nào:** bạn **không cần đoán số độ**. Bấm Start, rồi kéo thanh "Góc cúi" cho **đường nét đứt xanh lơ (CHAN TROI)**
-  đi qua điểm mà các làn đường hội tụ ở xa. Nếu đường xanh không hiện, dòng chữ "CHAN TROI nam ngoai khung hinh" cho biết nó
-  nằm ở phía trên hay dưới khung hình. Cảnh nào điểm hội tụ nằm ngoài khung thì khó căn bằng mắt; nên chọn đoạn đường thẳng
-  mà thấy được đầu đường phía xa.
-- **Nhạy:** góc cúi lệch 1° làm tốc độ lệch khoảng 5 - 6%; đường xanh lệch 5 px so với điểm hội tụ làm lệch khoảng 2%.
-  Chỉ đúng khi đường phẳng (đường dốc hoặc cong thì điểm hội tụ không còn là đường chân trời).
+---
 
-### 2.3 Hệ số bù k
+## 2. HFOV: góc nhìn ngang
 
-- **Là gì:** số nhân vào tốc độ cuối cùng (tốc độ hiển thị = tốc độ tính được × k).
-- **Để làm gì:** bù các sai lệch còn lại mà bạn không đo được trực tiếp (khung nhận diện rộng hơn thân xe, kích thước xe không
-  đúng trung bình...).
-- **Chỉnh thế nào:** chỉ chỉnh **sau cùng**, khi có video xe chạy tốc độ biết trước: k = tốc độ thật / tốc độ đo trung bình.
-  Không có tốc độ thật thì để k = 1. Nếu phải kéo k ra khỏi khoảng 0,9 - 1,1 thì có hệ số khác (HFOV, góc cúi) đang sai;
-  sửa chúng trước, đừng che lỗi bằng k.
+### 2.1 HFOV là gì?
 
-## 3. Các hệ số nâng cao (cố định, thường không cần chỉnh)
+**HFOV** (Horizontal Field of View) là **góc nhìn ngang** của camera — hiểu nôm na là **độ mở góc / mức zoom ngang** của ống kính:
+- **HFOV lớn (ví dụ 90° – 120°):** góc siêu rộng/rộng, nhìn bao quát nhiều cảnh nhưng mọi vật trông nhỏ hơn.
+- **HFOV nhỏ (ví dụ 25° – 45°):** góc hẹp/zoom xa như ống nhòm, nhìn ít cảnh ngang hơn nhưng vật thể trông lớn hơn.
 
-### 3.1 Bề rộng thật của xe
+Trên cùng một khung hình đã thu nhỏ về chiều rộng xử lý (mặc định `960 px`), `960 px` đó trải trên `25°` hay `105°` quyết định trực tiếp tiêu cự `f` (tính theo pixel) và mối liên hệ giữa kích thước khung xe trên ảnh với khoảng cách tới camera.
 
-- **Là gì:** "cây thước" của hệ thống: xe máy 0,71 m, ô tô 1,74 m, bus 2,45 m, tải 2,0 m. Đây là kích thước **trung bình
-  theo loại xe**, lấy từ Table 1 của bài báo Tran et al. (2026); hệ thống không đo từng xe.
-- **Để làm gì:** bề rộng pixel của xe chia cho bề rộng thật cho biết xe cách camera bao xa (mục 1). Từ nhiều xe, hệ thống
-  suy ra độ cao camera (mục 3.2).
-- **Sai số:** xe thật rộng hơn hoặc hẹp hơn trung bình thì tốc độ lệch cùng tỉ lệ (sai 10% thì lệch 10%). Khung YOLO thường rộng
-  hơn thân xe, nên tốc độ có xu hướng thấp hơn thực tế (khung rộng hơn 8% thì thấp hơn khoảng 7%).
-- **Khi nào chỉnh:** chỉ khi có lý do rõ, ví dụ xe máy luôn bị đo thấp hơn các loại khác. Khi đó thử tăng bề rộng xe máy
-  (khoảng 0,75 - 0,9 m, đây là gợi ý để thử, chưa kiểm chứng) rồi kiểm tra lại bằng video chuẩn.
+### 2.2 Vướng mắc nếu không có HFOV
 
-### 3.2 Độ cao camera H
+Giả sử hệ thống nhận diện một chiếc ô tô (bề rộng thật `1,74 m`) có khung rộng **65 px** trên ảnh. Hỏi chiếc xe này cách camera bao xa? Nếu không có HFOV, **không có câu trả lời duy nhất**, vì cùng một kích thước `65 px` có thể ứng với các khoảng cách rất khác nhau tùy camera:
 
-- **Là gì:** camera cao bao nhiêu mét so với mặt đường. Mọi khoảng cách tính ra tỉ lệ thuận với H.
-- **Cách có:** **tự tính** từ bề rộng xe: mỗi xe đã đo xong cho một giá trị H, hệ thống lấy **trung vị** của các xe gần nhất
-  (cần tối thiểu 8 xe). Chưa đủ xe thì dùng giá trị nhập tay (mặc định 7 m). Dòng đầu tab Hệ số cho biết đang dùng loại nào.
-- **Khi nào chỉnh:** gần như không. Chỉ tắt chế độ tự động khi bạn đo được độ cao thật của camera.
-
-### 3.3 Vùng đo (cạnh trên "xa" và cạnh dưới "gần")
-
-- **Là gì:** một băng ngang trên khung hình (băng vàng). Hệ thống **chỉ đo xe khi điểm chạm đường của nó nằm trong băng này**.
-- **Để làm gì:** xe ở rất xa chỉ rộng vài chục pixel nên sai số rất lớn; xe sát mép dưới thì khung bị cắt. Băng này giữ lại
-  đoạn đường mà xe còn đủ lớn và còn nhìn đủ rõ.
-- **Tính thế nào:** hai số là phần trăm chiều cao khung hình tính **từ mép dưới**. Hàng ảnh = chiều cao × (1 − phần trăm / 100).
-  Ví dụ khung cao 540 px: cạnh trên 40% là hàng 324, cạnh dưới 8% là hàng 497. Giao diện đổi luôn sang mét: dòng
-  "Vùng đo cách camera 14 - 28 m" nghĩa là băng vàng bắt đầu cách camera 14 m và kết thúc ở 28 m (dài khoảng 14 m).
-- **Kết quả của mỗi xe** là tốc độ trung bình khi xe đi qua băng này, chốt khi xe rời băng (cần tối thiểu 6 mẫu và 0,5 giây).
-- **Nên chọn thế nào:** băng **dài từ 10 m trở lên** (ngắn quá thì xe nhanh không đủ mẫu để chốt), cạnh xa không quá khoảng
-  30 - 40 m. Băng dài hơn cho kết quả ổn định hơn, nhưng đừng kéo lên quá xa.
-- Ngoài vùng đo vẫn có khung xe và ID, nhưng không có tốc độ.
-
-## 4. Quay video bằng điện thoại: làm gì để đo tốt
-
-1. **Vị trí:** chỗ cao khoảng 5 - 8 m (cầu vượt đi bộ, tầng cao), nhìn **dọc theo đường** (xe đi lại gần hoặc ra xa),
-   không nhìn ngang. Chọn đoạn đường **thẳng và phẳng**, thấy được đầu đường phía xa để căn đường chân trời.
-2. **Cố định:** dùng chân đỡ hoặc kẹp, không cầm tay. Giữ điện thoại **quay ngang**, không nghiêng sang một bên.
-3. **Không zoom** (để 1x) và ghi lại mức zoom, vì HFOV phụ thuộc vào đó. Tắt chống rung nếu có thể; khóa phơi sáng và lấy nét.
-4. **FPS ổn định** (30 FPS nếu được); dùng file video, không dùng camera trực tiếp, khi cần đo sai số.
-5. **Quay thêm clip chuẩn:** một xe (xe bạn hoặc bạn bè) chạy **tốc độ cố định** đọc từ đồng hồ (ví dụ 30, 40, 50 km/h)
-   qua cùng vị trí. Cần ít nhất 2 - 3 clip ở các tốc độ khác nhau.
-6. **Đặt tên bộ hệ số theo vị trí và mức zoom** (ví dụ "cầu rộng 1x"). Đổi chỗ đặt camera hoặc zoom thì tạo bộ mới.
-
-## 5. Trường hợp của bạn: IP Webcam quay lại màn hình phát YouTube
-
-Khi điện thoại quay màn hình đang phát video giao thông, điện thoại chỉ là "máy chụp lại màn hình". Với hệ thống, ảnh nhận được
-chính là video gốc, nên:
-
-- **HFOV và góc cúi phải là của camera gốc** đã quay video YouTube, không phải của điện thoại của bạn. Thường bạn **không biết**
-  chúng, nên phải ước lượng. Cảnh quay từ cầu vượt bằng ống kính zoom (xe ở xa vẫn to và dồn sát nhau, như hai ảnh bạn gửi)
-  thường có HFOV hẹp hơn điện thoại nhiều; có thể thử 30 - 50° (đây là phỏng đoán, không phải số đo). Góc cúi vẫn căn bằng
-  đường chân trời xanh lơ như mục 2.2.
-- **Không có tốc độ thật** nên không tính được sai số. Chỉ kiểm tra "có hợp lý không": xe chạy thông thoáng trong đô thị
-  thường khoảng 30 - 60 km/h. Nếu hầu hết xe hiện trên 80 hoặc dưới 15 km/h thì tăng HFOV khi tốc độ quá cao, giảm HFOV khi
-  quá thấp (nhớ căn lại góc cúi sau mỗi lần đổi). Khi báo cáo, nói rõ HFOV là giả định.
-- **Viền đen:** nếu video không lấp đầy khung hình (như viền đen bên trái ở ảnh thứ hai), hệ thống vẫn coi cả chiều rộng ảnh
-  là của camera nên có thêm sai lệch. Phóng hoặc lùi điện thoại cho video lấp đầy khung, hoặc dùng chế độ toàn màn hình của trình phát.
-- **Chất lượng:** quay lại màn hình làm giảm chất lượng (sọc moiré, chói, nhòe) và camera trực tiếp tính thời gian bằng đồng hồ
-  thật nên bị lệch khi mạng hoặc điện thoại giật. Để thời gian đúng, mốc thời gian chỉ chuẩn khi chạy **từ file video**.
-- **Cách tốt hơn:** tải video về, đặt vào thư mục `video/` rồi chọn "Video mẫu" (hoặc chạy `evaluate.py`). Hình sắc nét hơn,
-  không có moiré, thời gian tính chính xác theo số frame / FPS. IP Webcam chỉ nên dùng khi bạn muốn demo camera trực tiếp.
-- Video YouTube thường đã bị cắt cảnh hoặc zoom số, nên giữa các cảnh các hệ số có thể không còn đúng.
-
-## 6. Quy trình chỉnh hệ số
-
-0. Chuẩn bị 2 - 3 video xe chạy tốc độ biết trước (mục 4). Chỉ dùng **một** video để chỉnh; các video còn lại để kiểm tra,
-   không chỉnh lại theo chúng.
-1. **HFOV:** nhập theo mục 2.1.
-2. **Góc cúi:** căn đường chân trời xanh lơ vào điểm hội tụ của đường (mục 2.2).
-3. **Vùng đo:** xem dòng "Vùng đo cách camera X - Y m"; băng nên dài từ 10 m. Đối chiếu khoảng cách với thực tế (Google Maps,
-   cột đèn cách đều, vạch kẻ đường). Nếu lệch nhiều thì HFOV hoặc góc cúi đang sai.
-4. **k:** chạy video chuẩn, k = tốc độ thật / tốc độ đo trung bình (xem "Dòng xe: TB" trong tab Log hoặc báo cáo của `evaluate.py`).
-5. **Kiểm tra:** chạy các video còn lại bằng đúng bộ này, **không chỉnh lại**. Nếu sai số lệch theo các chiều khác nhau ở các
-   tốc độ khác nhau thì lỗi nằm ở hình học (HFOV, góc cúi), không sửa được bằng k.
-6. **Lưu:** bấm "Lưu thành...", đặt tên theo vị trí và zoom, ghi tốc độ thật và tích "Gắn với video". Đừng đánh giá trên chính
-   video đã dùng để chỉnh (giao diện và `evaluate.py` sẽ cảnh báo).
-
-## 7. Hệ số nào ảnh hưởng mạnh nhất
-
-Số liệu từ **mô phỏng** (camera cao 7 m, cúi 10°, HFOV 65°, ảnh 960×540, 20 xe, có nhiễu); chỉ cho biết bậc độ lớn.
-Ngoài thực tế sai số còn lớn hơn vì có lỗi hệ thống mà mô phỏng không có.
-
-| Bạn nhập sai | Tốc độ bị lệch | Ghi chú |
+| HFOV của camera | Ô tô cách 20 m có bề rộng ước lượng | Ô tô rộng 65 px ứng với khoảng cách |
 |---|---|---|
-| **Góc cúi sai 3°** (không căn chân trời) | −13% đến +19% | Nhạy nhất. Lệch 1° ≈ 5 - 6% |
-| Đường chân trời lệch 5 px / 10 px | ≈ 2% / 4% | Khi đã căn bằng mắt |
-| **HFOV sai 10%** (đã căn lại chân trời) | ≈ −11% (HFOV lớn hơn) / +13% (nhỏ hơn) | Gần 1:1 theo tiêu cự |
-| **Bề rộng xe sai 10%** | ≈ 10% | Xe máy chiếm đa số thì chỉnh xe máy trước |
-| Khung YOLO rộng hơn thân xe 8% | ≈ −7% | Lệch có hệ thống, làm tốc độ thấp |
-| **k đổi 10%** | đúng 10% | Hệ số cuối cùng để bù |
-| H nhập tay sai 10% (tắt tự động) | ≈ 10% | |
-| Vùng đo xa hơn hoặc gần hơn | gần như 0 | Vùng quá ngắn thì không ra kết quả, vùng ở xa thì nhiễu hơn |
+| `105°` (góc siêu rộng) | ≈ `32 px` | ≈ `9,9 m` |
+| `90°` | ≈ `42 px` | ≈ `12,8 m` |
+| **`65°` (mặc định)** | **≈ `66 px`** | **≈ `20,2 m`** |
+| `40°` (zoom) | ≈ `115 px` | ≈ `35,3 m` |
+| `25°` (zoom mạnh) | ≈ `188 px` | ≈ `58,0 m` |
 
-## 8. Gặp tình huống này thì làm gì
+**Vướng mắc cốt lõi:** Nếu thiếu HFOV, hệ thống không quy đổi được bề rộng pixel sang khoảng cách thật, kéo theo quãng đường di chuyển và vận tốc đều không xác định được.
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+### 2.3 Các kịch bản gây sai lệch HFOV
+
+- **Kịch bản A — Nhập sai HFOV so với camera thật:** Giả sử camera thật có `HFOV = 65°`, nhưng bạn nhập sai (sau khi đã căn lại đường chân trời):
+  - Nhập `58,5°` (thấp hơn 10%): vận tốc lệch khoảng **`+13%`** (cao hơn thực tế).
+  - Nhập `71,5°` (cao hơn 10%): vận tốc lệch khoảng **`−11%`** (thấp hơn thực tế).
+  - Nhập `80°`: vận tốc lệch khoảng **`−23%`**.
+  - Nhập `40°`: vận tốc lệch khoảng **`+73%`**.
+  - *Quy luật dễ nhớ:* HFOV nhập **nhỏ hơn thật** → vận tốc ra **cao hơn thật**; HFOV nhập **lớn hơn thật** → vận tốc ra **thấp hơn thật** (vì tiêu cự `f` tăng khi `HFOV` giảm).
+- **Kịch bản B — Đổi mức zoom giữa các video nhưng dùng lại bộ hệ số cũ:** Ví dụ quay video 1 ở mức `1x` (khoảng `67°`) rồi quay video 2 ở mức `2x` (khoảng `37°`) nhưng vẫn dùng chung bộ thông số cũ → tiêu cự thật thay đổi mạnh, làm vận tốc đầu ra sai lệch nghiêm trọng. Mỗi mức zoom / cách đặt camera cần một bộ hệ số riêng.
+- **Kịch bản C — Video lấy từ YouTube, mạng xã hội hoặc quay lại màn hình:** HFOV cần dùng là của **camera đã quay video gốc**, không phải của điện thoại bạn đang xem/quay lại. Nếu video còn viền đen hai bên hoặc bị cắt/crop/quay màn hình, hệ thống vẫn xem toàn bộ chiều rộng khung hình là của camera, khiến ước lượng góc/tiêu cự bị sai. Các video không rõ nguồn gốc chỉ nên dùng để minh họa/demo, không dùng để kết luận độ chính xác.
+
+### 2.4 Cách xác định và kiểm tra HFOV
+
+- **Điện thoại (ước lượng tham khảo, tùy từng máy):** `0,5x` thường quanh `100° – 105°`, **`1x` thường quanh `65° – 75°`**, `2x` quanh `35° – 40°`, `3x` quanh `25°`. Có thể ước lượng theo công thức quy đổi tiêu cự tương đương 35 mm nếu biết thông số máy (lưu ý chống rung điện tử hoặc zoom số có thể thu hẹp góc nhìn thực tế).
+- **Camera giám sát / camera hành trình:** tra thông số FOV/HFOV của hãng; camera hành trình thường có góc rộng khoảng `90° – 120°`.
+- **Kiểm tra chéo bằng khoảng cách vùng đo:** Nhìn dòng hiển thị khoảng cách vùng đo tính bằng mét trên giao diện (ví dụ `"cách cam 14 - 25 m"`). Nếu bạn tự đo được khoảng cách thật của đoạn đường đó (bằng thước/laser, bản đồ số hoặc khoảng cách cột đèn/vạch kẻ), sai lệch HFOV sẽ lộ ra: trong mô phỏng với vùng thật `13,9 – 27,9 m`, nhập `80°` làm vùng hiển thị thành `10,0 – 20,7 m`, còn nhập `40°` làm vùng hiển thị thành `25,5 – 49,7 m`.
+
+---
+
+## 3. 2 vạch vàng tạo thành vùng đo (Vùng đo)
+
+### 3.1 2 vạch vàng trên video là gì?
+
+Trên màn hình trực quan, **2 đường kẻ ngang màu vàng** tạo thành một **dải băng ngang** gọi là **vùng đo** (mặc định từ `8%` đến `40%` chiều cao khung hình tính **từ mép dưới** lên; công thức chuyển phần trăm `p` thành hàng ảnh `v` là `v = chiều_cao_ảnh × (1 − p / 100)`).
+
+- **Vạch vàng dưới (cạnh "gần"):** mốc gần camera hơn (mặc định `8%` từ mép dưới, gần đáy khung hình).
+- **Vạch vàng trên (cạnh "xa"):** mốc xa camera hơn (mặc định `40%` từ mép dưới, đẩy lên phía trên).
+
+Hệ thống **chỉ thu thập mẫu để tính vận tốc khi "điểm bám" của xe (giữa cạnh dưới khung xe) nằm trong khoảng giữa 2 vạch vàng này**. Ngay bên cạnh nhãn vùng đo, giao diện quy đổi luôn 2 vạch này ra khoảng cách mét tới camera (ví dụ `cách cam 14 - 28 m`).
+
+### 3.2 Tại sao cần 2 vạch vàng? Vướng mắc nếu KHÔNG có vùng đo (đo cả xe ở rất xa hoặc sát mép)
+
+Nếu không giới hạn bằng vùng đo và bắt hệ thống đo mọi xe từ lúc vừa xuất hiện ở tận xa tới sát mép khung hình, sẽ gặp các vướng mắc sau:
+
+1. **Càng xa camera, 1 pixel càng ứng với quãng đường lớn (nhiễu phóng đại mạnh):** Khung bounding box của bộ nhận diện luôn rung nhẹ khoảng `1 – 2 pixel` giữa các frame. Ở gần camera, rung `1,5 px` chỉ là vài centimet; nhưng càng lên xa (hàng ảnh càng cao), mỗi pixel đại diện cho quãng đường lớn hơn rất nhiều. Trong mô phỏng (`H = 7 m, cúi 10°, HFOV 65°`):
+
+| Hàng ảnh `v` (trên ảnh cao `540 px`) | Khoảng cách ước lượng tới camera | 1 pixel dọc ứng với khoảng |
 |---|---|---|
-| Tốc độ thấp hơn thật **đều ở mọi video** | Khung YOLO rộng hơn thân xe, kích thước xe lệch | Tăng k (k = thật / đo) |
-| Lệch ít ở tốc độ này, nhiều ở tốc độ kia | Hình học sai | Căn lại chân trời, xem lại HFOV; đừng sửa bằng k |
-| Hầu hết xe hiện tốc độ vô lý (quá cao hoặc quá thấp) | HFOV sai | Quá cao: tăng HFOV; quá thấp: giảm HFOV; rồi căn lại góc cúi |
-| Đường xanh lơ không hiện | Chân trời nằm ngoài khung hình | Đọc dòng chữ báo "phía trên / dưới"; chọn cảnh thấy được đầu đường |
-| Nhiều "quá ít mẫu" trong mục Không đo được | Vùng đo ngắn, xe nhanh, hoặc tracker mất ID | Kéo dài vùng đo (≥ 10 m); tắt "Chạy mượt" |
-| Số "H tự động" nhảy lúc mới chạy | Chưa đủ xe | Bình thường; ổn định sau vài chục xe |
-| Xe đứng chờ báo 0 km/h | Đúng | Dưới 2 km/h được ghi là 0 |
-| Vùng đo "cách camera X - Y m" không giống thực tế | HFOV hoặc góc cúi sai | Quay lại bước 1 - 2 của mục 6 |
-| Hai video cùng vị trí cho kết quả khác nhau nhiều | Camera bị xê dịch hoặc đổi zoom | Tạo bộ hệ số mới cho từng cách đặt |
+| `500` (gần mép dưới) | ≈ `13,8 m` | ≈ `4 cm` |
+| `400` | ≈ `19,5 m` | ≈ `8 cm` |
+| `350` | ≈ `24,3 m` | ≈ `12 cm` |
+| `300` | ≈ `32,2 m` | ≈ `21 cm` |
+| `285` (xa hơn) | ≈ `35,5 m` | ≈ `25 cm` |
 
-## 9. Video chạy chậm so với camera: vì sao và xử lý
+   Rung `1,5 px` ở khoảng `35,5 m` tương đương sai lệch vị trí tới khoảng `37 – 38 cm` — gấp nhiều lần so với ở `13,8 m`. Khi lấy độ dốc vị trí theo thời gian, nhiễu này làm vận tốc dao động mạnh.
 
-**Không phải thiếu thiết lập nào.** Nguyên nhân: mỗi frame cần chạy nhận diện, bám vết và tính tốc độ. Nếu máy xử lý chậm hơn
-FPS của video (ví dụ video 30 FPS mà máy chỉ xử lý 12 FPS) thì có hai cách: để video chạy chậm lại (chính xác nhưng như quay
-chậm) hoặc bỏ bớt frame (mượt nhưng ít dữ liệu hơn). Camera trực tiếp tự rớt frame nên lúc nào cũng trông "đúng tốc độ thực".
+2. **Xe ở xa chỉ chiếm rất ít pixel nên dễ sai cả kích thước lẫn loại xe:** Một xe máy rộng thật `0,71 m` có thể rộng khoảng `53 px` ở `10 m`, `27 px` ở `20 m`, `13 px` ở `40 m`, nhưng chỉ còn khoảng **`9 px` ở `60 m`**. Khi khung xe chỉ rộng `9 – 13 px`, lệch `2 – 3 px` đã chiếm tới `20 – 30%` bề rộng xe, đồng thời bộ nhận diện cũng dễ nhầm loại xe hoặc đứt/đổi ID ở xa.
 
-Dòng trạng thái (cột trái) cho biết tình hình: "**11 FPS (video gốc 30 FPS)**" nghĩa là máy chỉ xử lý 11 trong 30 frame mỗi giây.
+3. **Sát mép dưới khung hình dễ bị cắt khung:** Nếu vạch dưới đặt quá sát mép dưới (ví dụ `0% – 2%`), phần thân dưới/bánh xe dễ chạm đáy khung hình, làm điểm chạm mặt đường bị lệch.
 
-| Công tắc "Chạy mượt" | Hành vi | Nên dùng khi |
+### 3.3 Các kịch bản đặt vùng đo gây sai lệch hoặc mất kết quả
+
+- **Đặt vùng quá xa (ví dụ cạnh trên đẩy lên quá cao, xa trên `35 – 40 m`):** Vận tốc dễ nhảy thất thường do nhiễu pixel phóng đại; xe nhỏ (như xe máy) ở xa nhận diện kém ổn định.
+- **Đặt vùng quá ngắn (ví dụ chỉ dài khoảng `3 m`):** Xe chạy nhanh (ví dụ `40 – 50 km/h`) đi qua dải ngắn trong chưa tới `0,5 giây`, không đủ điều kiện chốt tối thiểu (mặc định tối thiểu `6` mẫu và `0,5` giây trong vùng đo) nên bị xếp vào nhóm **không đo được** (`_lost.csv`).
+- **Đặt vùng hợp lý:** Dài từ khoảng `10 m` trở lên và nằm ở cự ly vừa phải (không quá xa camera). Trong mô phỏng, vùng dài khoảng `7 m` (`14 – 21 m`) có độ lệch chuẩn tỉ lệ đo/thật khoảng `0,9%`, vùng `14 m` (`14 – 28 m`) khoảng `0,6%`, vùng `25 m` (`14 – 39 m`) khoảng `0,5%`; đổi vị trí vùng đo ít làm đổi giá trị trung bình nếu mô hình đúng, nhưng tác động rõ đến độ nhiễu và số lượng xe chốt được.
+
+### 3.4 Cách chỉnh 2 vạch vàng
+
+- Ưu tiên giữ vùng đo ở khoảng cách nhìn rõ xe, có chiều dài đủ để xe đi qua ít nhất khoảng `0,6 – 1 giây` trở lên (thường dài từ `10 m` trở lên trên cảnh quay).
+- Sau khi kéo 2 vạch vàng, luôn nhìn dòng quy đổi mét (ví dụ `cách cam 14 - 28 m`) để đối chiếu với thực tế đoạn đường.
+
+---
+
+## 4. Góc cúi (`pitch`) và đường chân trời xanh lơ
+
+### 4.1 Góc cúi và đường nét đứt xanh lơ là gì?
+
+**Góc cúi** là góc camera chúi xuống so với phương nằm ngang (`0°` là nhìn ngang song song mặt đất, `90°` là nhìn thẳng xuống).
+
+Trên video, hệ thống vẽ **đường nét đứt màu xanh lơ (`CHAN TROI`)** biểu diễn vị trí đường chân trời tương ứng với góc cúi hiện tại:
+- Camera càng chúi xuống nhiều → đường chân trời trên ảnh càng bị đẩy lên cao.
+- Với ảnh cao `540 px` và `cy = 270`: cúi `0°` nằm quanh giữa khung hình (`hàng 270`), còn cúi `10°` nằm cao hơn (quanh `hàng 137`).
+
+### 4.2 Vướng mắc nếu không có góc cúi
+
+Trên mặt đường phẳng, điểm chạm đất càng xa camera thì nằm càng cao trên khung hình, càng gần thì nằm càng thấp. Tuy nhiên, **cùng một hàng ảnh `v` ứng với bao nhiêu mét lại phụ thuộc chặt vào góc cúi**. Với camera cao `7 m`, `HFOV = 65°`, ảnh cao `540 px`, một xe có điểm chạm đường ở **hàng `400`** ứng với:
+
+| Góc cúi camera | `0°` | `5°` | **`10°`** | `15°` | `20°` |
+|---|---|---|---|---|---|
+| Khoảng cách của hàng `400` | ≈ `40,6 m` | ≈ `26,5 m` | **≈ `19,5 m`** | ≈ `15,2 m` | ≈ `12,2 m` |
+
+Nếu không có góc cúi chính xác, hệ thống đặt xe sai vị trí dọc đường (`Z`), dẫn đến quãng đường xe đi giữa các frame và vận tốc đều bị sai.
+
+### 4.3 Các kịch bản gây sai lệch góc cúi
+
+Trong mô phỏng với góc cúi thật là `10°`:
+- Nhập **`7°`** → vận tốc lệch khoảng **`+19%`**.
+- Nhập **`13°`** → vận tốc lệch khoảng **`−13%`**.
+- Nhập **`20°`** → vận tốc lệch khoảng **`−33%`**.
+
+**Đây là hệ số nhạy nhất:** lệch khoảng **`1°` làm vận tốc lệch khoảng `5 – 6%`**. Kịch bản sai phổ biến nhất là đoán đại góc cúi bằng mắt/cảm giác thay vì căn theo hình học, hoặc đổi `HFOV` mà quên căn lại đường chân trời.
+
+### 4.4 Cách chỉnh: căn đường chân trời xanh lơ
+
+Trong hình học phối cảnh, các đường thẳng song song ngoài thực tế (như hai mép đường, vạch phân làn) hội tụ về một **điểm hội tụ nằm trên đường chân trời**:
+1. Bấm **Start** để hiện khung hình và đường nét đứt xanh lơ (`CHAN TROI`).
+2. Kéo thanh trượt **Góc cúi** sao cho đường nét đứt xanh lơ đi qua điểm hội tụ của các đường song song trên mặt đường. (Trong mô phỏng, đường chân trời lệch `5 px` gây lệch vận tốc khoảng `2%`, lệch `10 px` gây lệch khoảng `4%`.)
+3. **Nếu đường xanh lơ không hiện:** có thể đường chân trời nằm ngoài khung hình (giao diện sẽ báo phía trên hoặc dưới). Khi đó không căn trực tiếp bằng mắt được; nên chọn góc quay thấy được đầu đường xa hoặc đối chiếu bằng `H` tự tính (mục 6.4).
+4. **Lưu ý:** Nếu đường dốc mạnh hoặc uốn cong nhiều, điểm hội tụ không còn trùng đường chân trời lý tưởng. Và **luôn căn lại góc cúi sau mỗi lần đổi HFOV**.
+
+---
+
+## 5. Bề rộng thật của xe ("cây thước")
+
+### 5.1 Bề rộng thật của xe là gì?
+
+Hệ thống không tự đo chiều rộng từng chiếc xe ngoài đời mà dùng **kích thước trung bình theo loại xe** (4 lớp: xe máy, ô tô, bus, tải):
+- **Xe máy (`motorbike`):** `0,71 m`
+- **Ô tô (`car`):** `1,74 m`
+- **Bus (`bus`):** `2,45 m`
+- **Xe tải (`truck`):** `2,00 m`
+
+### 5.2 Vướng mắc nếu không có "cây thước" bề rộng xe
+
+Ảnh 2D không tự cho biết **một vật nhỏ ở gần** khác **một vật lớn ở xa** chỗ nào nếu thiếu tham chiếu kích thước. Ví dụ ở `HFOV = 65°`: một xe máy cách `10 m` và một ô tô cách `24,5 m` có thể cùng rộng khoảng `53,5 px` trên ảnh. Nếu không biết xe thuộc loại nào và loại đó rộng bao nhiêu mét ngoài đời, hệ thống không có "cây thước" để quy đổi tỉ lệ từ kích thước khung ảnh ra không gian thật. Đây cũng là lý do phân loại đúng loại xe quan trọng cho cả phần tính tỉ lệ lẫn thống kê.
+
+### 5.3 Các kịch bản gây sai lệch từ bề rộng xe
+
+Bề rộng xe được dùng để suy ra độ cao camera `H` cho cảnh (mục 6), nên sai lệch ở đây tác động đồng loạt:
+- Bề rộng thật của xe trong cảnh lớn hơn giá trị mặc định `10%` → vận tốc lệch khoảng **`+10%`**.
+- **Khung nhận diện rộng hơn thân xe `8%`** (tình huống thực tế rất hay gặp do bounding box bao cả phần rìa/bóng/gương/độ mở khung) → vận tốc thấp hơn thực tế khoảng **`−7%`**.
+- Xe máy chở hàng cồng kềnh làm khung rộng hơn `0,71 m` trên nhiều xe → kéo `H` suy ra xuống thấp hơn, làm vận tốc có xu hướng thấp hơn thật.
+
+Nhờ lấy **trung vị** trên nhiều xe, vài chiếc lẻ tẻ có kích thước khác thường không phá hỏng toàn bộ kết quả, nhưng **sai lệch có hệ thống** (ví dụ khung luôn rộng hơn thân xe) vẫn tồn tại.
+
+### 5.4 Khi nào nên chỉnh?
+
+Mặc định không cần chỉnh. Chỉ cân nhắc chỉnh khi một loại xe chiếm đa số và kết quả có xu hướng lệch đều do bề rộng; tuy nhiên trong thực tế, phần bù đồng nhất cho toàn cảnh thường được xử lý gọn hơn ở hệ số `k` (mục 7) sau khi kiểm tra hình học.
+
+---
+
+## 6. Độ cao camera `H`
+
+### 6.1 Độ cao camera `H` là gì?
+
+`H` là khoảng cách thẳng đứng (tính bằng mét) từ camera tới mặt đường. Trong mô hình mặt đường, khoảng cách `Z, X` và vận tốc tỉ lệ thuận với `H` (nhận diện xe và bám vết chạy trên khung hình thu nhỏ rộng `960 px`, còn `H` đóng vai trò nhân tỉ lệ ra mét).
+
+### 6.2 Vướng mắc nếu bắt buộc tự đo và nhập `H` tay
+
+Nếu bắt người dùng phải tự đo `H` chính xác ngoài thực tế trước khi chạy, bạn sẽ phải leo lên cầu vượt, mái hiên hoặc cột cao để đo bằng thước/thiết bị — vừa bất tiện, vừa khó tiếp cận, vừa dễ đo sai. Nếu nhập tay sai `H` (ví dụ nhập cao hơn thật `10%` có thể làm vận tốc lệch khoảng `+11%`; nhập thấp hơn `20%` có thể lệch khoảng `−19%`), toàn bộ kết quả sẽ sai theo.
+
+### 6.3 Cách hệ thống xử lý `H`
+
+Hệ thống hỗ trợ **tự tính `H`** từ bề rộng khung xe của các xe đã đo (lấy trung vị các mẫu của từng xe, rồi lấy **trung vị** trên các xe gần nhất, mặc định cần tối thiểu `8` xe; khi chưa đủ `8` xe thì dùng giá trị `H` dự phòng / nhập tay, mặc định `7,0 m`). Dòng đầu tab **Hệ số** cho biết hiện đang dùng `H` tự động hay nhập tay. Chỉ tắt chế độ tự động (trong phần nâng cao) khi bạn có ước lượng/đo đạc độ cao camera phù hợp và muốn cố định.
+
+### 6.4 Dùng `H` tự tính làm phép kiểm tra chéo
+
+Nếu bạn ước chừng được độ cao thật của camera (ví dụ cầu vượt đi bộ khoảng `5 – 8 m`), hãy đối chiếu với `H` tự tính. Trong mô phỏng với camera thật cao `7,00 m`:
+
+| Tình huống | `H` tự tính | Ý nghĩa kiểm tra chéo |
 |---|---|---|
-| **Bật** (mặc định) | Xử lý không kịp thì bỏ bớt tối đa 5 frame mỗi vòng, video chạy đúng tốc độ thực. Dòng trạng thái ghi số frame đã bỏ | Demo, xem trực quan |
-| **Tắt** | Không bỏ frame nào, video có thể chạy chậm | Đánh giá sai số (tracker ít mất ID, nhiều mẫu hơn) |
+| Các hệ số hình học đúng | `7,00 m` | Khớp với độ cao camera |
+| Nhập góc cúi `13°` (thật `10°`) | `8,08 m` | Lệch khoảng `+15%` → báo hiệu góc cúi/kích thước có vấn đề |
+| Nhập góc cúi `7°` | `5,90 m` | Lệch khoảng `−16%` |
+| Nhập góc cúi `20°` | `10,45 m` | Lệch khoảng `+49%` |
+| Bề rộng xe lớn hơn `10%` | `7,70 m` | Lệch khoảng `+10%` |
+| Nhập sai `HFOV` (`58,5°` đến `80°`, đã căn chân trời) | `6,93 – 7,08 m` | **Không lộ lỗi HFOV** |
 
-Tốc độ đo **vẫn đúng** ở cả hai chế độ, vì thời gian tính theo số thứ tự frame chứ không theo đồng hồ. Chỉ khác ở lượng dữ liệu:
-bỏ frame thì mỗi xe ít mẫu hơn nên xe chạy nhanh có thể không đủ mẫu để chốt (đếm vào "Không đo được"). Chế độ phát được ghi
-trong file JSON của phiên (`che_do_phat`) cùng số frame đã bỏ (`frame_bo_qua`). Chạy bằng `evaluate.py` luôn xử lý đủ mọi frame.
+**Điểm mấu chốt:** `H` tự tính giúp phát hiện **sai góc cúi hoặc sai kích thước xe**, nhưng **không phát hiện được lỗi HFOV** (lỗi HFOV được kiểm tra qua khoảng cách vùng đo ở mục 2.4). Kết hợp cả hai giúp khoanh vùng lỗi nhanh hơn.
 
-**Cách làm máy xử lý nhanh hơn:**
+---
 
-1. Xem dòng thiết bị trong cột trái: phải là "**GPU: ...**" (có thêm "FP16" là đã bật tính toán nhanh). Nếu hiện "CPU" thì
-   PyTorch chưa nhận GPU, cài lại bản CUDA như trong phần Cài đặt của README.
-2. Đóng các ứng dụng nặng khác, cắm điện laptop, bật chế độ hiệu năng cao.
-3. Dùng nguồn video có độ phân giải vừa phải (1280×720 là đủ).
-4. Nếu vẫn chậm, dùng model YOLOv8 nhỏ hơn khi huấn luyện lại (ví dụ bản `n` hoặc `s`).
+## 7. Hệ số bù `k`
 
-## 10. Giới hạn cần nói thẳng khi báo cáo
+### 7.1 Hệ số `k` là gì?
 
-- Mô phỏng chỉ chứng minh phần toán đúng với camera lý tưởng (sai số khoảng 1% là của mô phỏng, không phải sai số thật).
-- Mô hình giả định mặt đường phẳng, camera không xoay ngang, không méo ống kính, và mọi xe cùng loại có cùng bề rộng.
-  Bài báo cũng thừa nhận sai số kích thước trong cùng loại xe gây lệch vài phần trăm.
-- Khung nhận diện thường rộng hơn thân xe, làm tốc độ thấp có hệ thống; đây là lý do cần hệ số k.
-- Chưa dựng 3D bounding box, KLT và Hough như bài báo; góc cúi và HFOV nhập tay thay cho việc tìm điểm triệt tiêu tự động.
-- Với video không có tốc độ thật (như video YouTube), HFOV chỉ là giả định nên không thể kết luận về độ chính xác.
+`k` là hệ số nhân trực tiếp vào vận tốc cuối cùng (`vận tốc hiển thị = vận tốc tính được × k`, mặc định `1,00`).
+
+### 7.2 Vướng mắc nếu không có `k`
+
+Ngay cả khi `HFOV` và góc cúi đã đặt hợp lý, thực tế vẫn có những sai lệch **có hệ thống** mà từng thông số hình học riêng lẻ khó đại diện hết — ví dụ khung nhận diện bao rộng hơn thân xe một chút, độ dốc nhẹ của mặt đường hoặc đặc thù kích thước phương tiện tại điểm quay. Không có `k` thì không có bước hiệu chỉnh cuối cùng để bù phần dư có hệ thống này.
+
+### 7.3 Kịch bản lạm dụng `k` (rất dễ mắc khi làm đồ án)
+
+Mô phỏng cho thấy một đặc điểm quan trọng: **sai HFOV hoặc sai góc cúi làm vận tốc lệch gần như cùng một tỉ lệ ở mọi làn, mọi chiều đi và mọi mức tốc độ** (ví dụ góc cúi nhập `13°` thay vì `10°` làm làn trái/giữa/phải, xe lại gần/ra xa, và các mức tốc độ `30` hay `50 km/h` đều lệch quanh `−13%` đến `−16%`). Điều này dẫn tới 3 bẫy thường gặp:
+1. **Không thể suy đoán nguyên nhân chỉ từ "kiểu lệch" theo làn hay hướng** vì sai số hình học tạo độ lệch đồng đều.
+2. **Dùng `k` (ví dụ `k = 1,15`) để "ép" số liệu khớp trên đúng một video** rất dễ che giấu việc nhập sai `HFOV` hoặc góc cúi.
+3. **Khi chuyển sang video khác (đổi zoom, đổi góc đặt, đổi tốc độ) hoặc kiểm tra `H` tự tính / khoảng cách vùng đo**, chiếc `k` gượng ép đó sẽ không còn đúng hoặc các đại lượng khác vẫn sai bản chất.
+
+### 7.4 Cách dùng `k` đúng nguyên tắc
+
+- Chỉ chỉnh `k` **ở bước cuối**, sau khi đã chỉnh `HFOV`, căn góc cúi và qua các phép kiểm tra chéo (mục 9).
+- Tính theo công thức: `k = vận tốc thật / vận tốc đo trung bình` trên video chuẩn.
+- Khi không có vận tốc thật, giữ `k = 1,00`.
+- Thông thường `k` nằm quanh mức hợp lý gần `1,00` (khoảng `0,9 – 1,1`). Nếu phải kéo `k` lệch xa `1,00` mới ra số hợp lý, hãy quay lại kiểm tra `HFOV` và góc cúi trước.
+
+---
+
+## 8. Các thành phần khác trong hệ thống ảnh hưởng trực tiếp tới kết quả
+
+Ngoài 6 yếu tố trên, khi đọc log hoặc giải thích kết quả trong báo cáo, cần hiểu rõ 3 thành phần vận hành sau:
+
+### 8.1 Điểm bám, nhận diện (YOLO + ByteTrack) và điều kiện chốt kết quả
+- **Điểm bám:** lấy ở giữa cạnh dưới khung xe (chỗ xe tiếp xúc mặt đường). Nếu xe bị che khuất phần gầm/bánh hoặc khung bị cắt ở mép dưới, điểm bám sẽ lệch, kéo theo vị trí `(X, Z)` lệch.
+- **Bám vết & chuyển nhãn:** bộ bám vết giữ ID qua các frame; loại xe cuối cùng của ID được tổng hợp qua các frame. Nếu xe bị che khuất lâu hoặc đổi ID giữa chừng trong vùng đo, xe có thể không đủ điều kiện chốt (mặc định tối thiểu `6` mẫu và `0,5` giây trong vùng đo) và được ghi vào file `*_lost.csv`.
+- **Ngưỡng xe đứng và tốc độ tối đa:** tốc độ dưới `2 km/h` được ghi nhận là `0 km/h` (xe đứng chờ/dừng) để tránh khung rung nhẹ tạo ra vận tốc ảo nhỏ; tốc độ vượt `120 km/h` bị gắn cờ không hợp lệ (`hop_le = 0`) để loại số liệu phi lý khỏi thống kê.
+
+### 8.2 Mốc thời gian và công tắc "Chạy mượt"
+- **Với file video:** thời gian tính theo `chỉ số frame / FPS`, nên tốc độ đo không phụ thuộc vào việc máy tính hiển thị nhanh hay chậm.
+- **Với webcam / IP camera:** thời gian lấy theo đồng hồ thực nên dễ chịu ảnh hưởng của độ trễ mạng — vì vậy chỉ phù hợp để demo/quan sát trực tiếp, **không dùng để đánh giá sai số chính xác**.
+- **Công tắc "Chạy mượt":**
+  - **Bật (mặc định):** khi máy xử lý chậm hơn FPS của video, hệ thống có thể bỏ bớt tối đa vài frame mỗi vòng để video phát gần với tốc độ thời gian thực (phù hợp demo). Nhược điểm là mỗi xe có ít mẫu hơn, xe chạy nhanh dễ không đủ mẫu chốt.
+  - **Tắt:** không bỏ frame nào (phù hợp đánh giá sai số; công cụ `evaluate.py` luôn xử lý đủ mọi frame), dù tốc độ hiển thị trên màn hình có thể chậm hơn thực tế nếu máy yếu.
+
+### 8.3 Bộ hệ số (Preset) và liên kết video
+- Hệ thống phân biệt **Mặc định gốc** (trong `config.py`), **Mặc định của bạn** (`calibration.json`), và **Bộ có tên** (`presets/<tên>.json` có thể gắn với video).
+- **Nguyên tắc chống tự chấm điểm:** Chỉnh hệ số trên **một** video chuẩn có vận tốc thật, lưu thành bộ hệ số gắn với video đó, rồi chạy đánh giá trên **các video khác** mà không chỉnh lại. Nếu đánh giá trên chính video đã dùng để chỉnh, kết quả sẽ "đẹp hơn thực tế" (giao diện và `evaluate.py` đều có cảnh báo cho trường hợp này).
+
+---
+
+## 9. Quy trình chỉnh chuẩn và 3 phép kiểm tra chéo
+
+1. **Đặt `HFOV`:** nhập theo thông số camera / ước lượng hợp lý (mục 2.4), không chỉnh bừa để "cho đẹp".
+2. **Căn góc cúi:** bấm **Start**, kéo thanh **Góc cúi** để đường nét đứt xanh lơ (`CHAN TROI`) đi qua điểm hội tụ của đường (mục 4.4).
+3. **Phép kiểm tra chéo 1 — `H` tự tính:** sau khi có đủ số xe (từ `8` xe trở lên), so sánh `H` tự tính với độ cao ước lượng của camera (mục 6.4). Lệch lớn → kiểm tra lại góc cúi hoặc bề rộng xe.
+4. **Phép kiểm tra chéo 2 — Khoảng cách vùng đo:** đối chiếu khoảng cách mét của 2 vạch vàng với khoảng cách thật trên đoạn đường (mục 2.4). Lệch lớn → kiểm tra lại `HFOV` rồi căn lại đường chân trời.
+5. **Phép kiểm tra chéo 3 — Mức vận tốc hợp lý:** đối chiếu mặt bằng tốc độ chung với thực tế tuyến đường (ví dụ dòng xe đô thị thông thoáng thường quanh `30 – 60 km/h`, kẹt dưới `15 km/h`, đông dưới `30 km/h`). Nếu đa số xe hiện quá cao hoặc quá thấp bất thường, kiểm tra lại `HFOV` và góc cúi trước khi nghĩ tới `k`.
+6. **Chỉnh `k` trên video chuẩn:** chạy video có vận tốc thật biết trước, tính `k = vận tốc thật / vận tốc đo trung bình`.
+7. **Đánh giá trên video kiểm tra:** chạy các video khác bằng bộ hệ số đã lưu, **không chỉnh lại** giữa chừng.
+8. **Lưu bộ hệ số:** lưu tên rõ ràng theo vị trí/mức zoom, ghi chú vận tốc thật và gắn với video tương ứng.
+
+---
+
+## 10. Bảng xử lý nhanh khi gặp tình huống bất thường
+
+| Hiện tượng gặp phải | Nơi cần kiểm tra trước | Cách xử lý |
+|---|---|---|
+| Vận tốc đo thấp hơn thật gần như đều khắp | `H` tự tính và khoảng cách vùng đo có khớp thực tế không? | Nếu đã khớp: tăng nhẹ `k` (thường do khung xe rộng hơn thân xe). Nếu chưa khớp: sửa góc cúi / `HFOV` theo phép kiểm tra chéo |
+| `H` tự tính lệch nhiều so với độ cao camera | Đường chân trời xanh lơ đã căn đúng chưa? | Căn lại góc cúi; kiểm tra lại loại xe / bề rộng xe |
+| Khoảng cách vùng đo (mét) lệch so với thực tế | `HFOV` đã đúng chưa? | Nhập lại `HFOV`, sau đó căn lại đường chân trời |
+| Phần lớn xe có vận tốc quá cao hoặc quá thấp vô lý | `HFOV` và góc cúi | Tốc độ quá cao: thử tăng `HFOV`; quá thấp: thử giảm `HFOV`; sau đó căn lại chân trời |
+| Không thấy đường nét đứt xanh lơ | Đường chân trời nằm ngoài khung hình | Đọc thông báo trên/dưới khung hình; dùng `H` tự tính và khoảng cách vùng đo để kiểm tra |
+| Nhiều xe rơi vào "không đo được" (`it_mau`) | Chiều dài vùng đo, tốc độ xe, công tắc "Chạy mượt" | Nới dài vùng đo (từ khoảng `10 m`), tắt "Chạy mượt" khi đánh giá, kiểm tra điểm che khuất |
+| Giá trị `H` tự động nhảy lúc mới bắt đầu | Chưa đủ số lượng xe tối thiểu | Bình thường khi mới chạy; sẽ ổn định dần khi có đủ xe |
+| Xe dừng/đứng chờ báo `0 km/h` | Ngưỡng `STOP_KMH` (mặc định `2 km/h`) | Đúng hành vi hệ thống; xe dưới `2 km/h` được ghi `0` |
+| Hai video cùng chỗ quay nhưng kết quả chênh lệch lớn | Camera bị xê dịch, đổi góc hoặc đổi zoom | Tạo/nạp bộ hệ số riêng cho từng cách đặt camera |
+
+---
+
+## 11. Lưu ý quay video thực nghiệm và viết báo cáo
+
+### Khi quay video bằng điện thoại để đánh giá sai số
+- Đặt máy ở vị trí cao, cố định trên giá đỡ/kẹp (tránh cầm tay rung), quay ngang khung hình, nhìn dọc tuyến đường thẳng và tương đối bằng phẳng, thấy được điểm hội tụ/đầu đường xa nếu cần căn chân trời.
+- Giữ cố định mức zoom (khuyến nghị `1x`), ghi lại mức zoom, tắt chống rung nếu có thể, khóa phơi sáng/lấy nét nếu máy hỗ trợ.
+- Quay clip xe chạy tốc độ ổn định (đọc từ đồng hồ phương tiện, ví dụ `30`, `40`, `50 km/h`) qua vùng đo để có mốc đối chiếu, đồng thời ghi ước lượng độ cao camera và một khoảng cách chuẩn trên đường.
+- Chạy đánh giá bằng **file video** (`evaluate.py`), không đánh giá sai số qua luồng camera trực tiếp qua mạng.
+
+### Những điểm nên trình bày thẳng thắn khi báo cáo / bảo vệ
+- Số liệu độ nhạy trong tài liệu này đến từ **mô phỏng**; sai số trên video thực tế chịu thêm ảnh hưởng của nhận diện/bám vết, địa hình và độ chính xác của đồng hồ tốc độ đối chứng.
+- Mô hình giả định mặt đường phẳng, camera không xoay ngang (`roll = 0`), bỏ qua méo ống kính và xem các xe cùng loại có bề rộng trung bình cố định.
+- Góc cúi và `HFOV` được thiết lập thủ công (căn đường chân trời + thông số camera) thay vì tự động ước lượng điểm triệt tiêu như bài báo gốc.
+- Với các video tải từ mạng hoặc không có vận tốc thật, không dùng để kết luận độ chính xác của hệ thống.
